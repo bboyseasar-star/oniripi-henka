@@ -194,3 +194,11 @@ math-field::part(virtual-keyboard-toggle),math-field::part(menu-toggle){display:
 .memo-clear:hover{border-color:var(--fire);color:var(--fire)}
 .memo-canvas{width:100%;flex:1 1 0;min-height:0;display:block;touch-action:none;border-radius:10px;background:repeating-linear-gradient(to bottom,transparent 0,transparent 27px,var(--line) 27px,var(--line) 28px),var(--bg);cursor:crosshair;}
 .emoji-icon{font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif!important;font-weight:400!important;font-style:normal}
+
+/* △（分母のマイナス・0点）と、採点の一言（2026-10-18 採点修正） */
+.feedback-box.tri{background:#fef3c7;border:2px solid #b45309;color:#78350f}
+.feedback-box .fb-msg{font-weight:700}
+.review-item.tri{border-left-color:#b45309}
+
+/* 結果は右の列（ヒントの上）に出す。左の計算メモは採点後もそのままの大きさ（2026-10-18） */
+.hint-area .feedback-box{flex:0 0 auto;max-height:62%;overflow-y:auto;width:100%;font-size:1.9vh;line-height:1.5}

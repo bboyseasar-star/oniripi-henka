@@ -1,5 +1,5 @@
 // questions.js ── 変化の割合マスター
-// 値はすべて「有理数 1つ」を答える設計（数値比較で堅牢に採点）
+// 値はすべて「有理数 1つ」を答える設計。正解は文字列 ansLatex で持ち、採点は GRADER-CORE が有理数で厳密に比べる
 
 /* ---------- 分数ユーティリティ ---------- */
 function gcd(a, b){ a=Math.abs(a); b=Math.abs(b); while(b){ [a,b]=[b,a%b]; } return a||1; }
@@ -61,7 +61,6 @@ function genLevel1(){
     label:'1次関数の変化の割合を求めなさい',
     display:`\\( ${equation} \\)`,
     extra:reversed?'<p class="question-note">※項の順番に注意しよう</p>':'',
-    ansValue:slope.p/slope.q,
     ansLatex,
     hints:[
       '1次関数 \\(y=ax+b\\) の変化の割合は、いつも \\(x\\) の係数 \\(a\\) に等しいよ。',
@@ -92,7 +91,6 @@ function genLevel2(){
     label:'2点を通る1次関数の変化の割合を求めなさい',
     display:`2点 \\( (${x1},\\ ${Y(y1n,y1d)}) \\)、\\( (${x2},\\ ${Y(y2n,y2d)}) \\) を通る`,
     extra:'',
-    ansValue:sp/sq,
     ansLatex:ratLatex(sp,sq),
     hints:[
       '変化の割合 ＝ （\\(y\\)の増加量）÷（\\(x\\)の増加量）。',
@@ -119,7 +117,6 @@ function genLevel3(){
       label:'下の表は1次関数を表しています。変化の割合は？',
       display:'',
       extra:`<table class="q-table">${row1}</tr>${row2}</tr></table>`,
-      ansValue:a,
       ansLatex:String(a),
       hints:[
         '表のとなり合う値を見て、\\(x\\)が1増えると\\(y\\)がいくつ変わるか調べよう。',
@@ -144,7 +141,6 @@ function genLevel3(){
       label:`反比例で \\(x\\) が ${x1} から ${x2} まで増えるときの変化の割合は？`,
       display:`\\( y=\\dfrac{${k}}{x} \\)`,
       extra:'<p style="font-size:1.6vh;color:var(--muted)">※反比例では変化の割合は一定ではないよ</p>',
-      ansValue:dy/dx,
       ansLatex:ratLatex(dy,dx),
       hints:[
         `まず \\(x=${x1}\\) と \\(x=${x2}\\) のときの \\(y\\) を求めよう。`,
@@ -172,7 +168,6 @@ function genLevel4(){
     label:`\\(x\\) の増加量が \\(${dx}\\) のとき、\\(y\\) の増加量を求めなさい`,
     display:`\\( ${equation} \\)`,
     extra:'',
-    ansValue:dy,
     ansLatex:String(dy),
     hints:[
       '\\(y\\) の増加量 ＝（変化の割合）×（\\(x\\) の増加量）だよ。',
@@ -199,7 +194,6 @@ function genLevel5(){
     label:`\\(y\\) の増加量が \\(${dy}\\) のとき、\\(x\\) の増加量を求めなさい`,
     display:`\\( ${equation} \\)`,
     extra:'',
-    ansValue:dx,
     ansLatex:String(dx),
     hints:[
       '\\(\\text{変化の割合}=\\dfrac{y\\text{ の増加量}}{x\\text{ の増加量}}\\) を使おう。',
@@ -264,6 +258,8 @@ function genLevel6(forcedKind=''){
       rateMeaning:'1分たつごとに水位が1.5 cm上がる',
       initialMeaning:'水を入れ始めたときの水位は8 cmである'}
   ];
+  // 答えに付けてもよい単位（採点用。付けなくても○）
+  const UNITS={water:['L'],candle:['cm'],temperature:['℃'],battery:['%'],distance:['km'],tank:['cm']};
   const t=pick(templates);
   const kind=forcedKind||pick(['rate','initial']);
   const isRate=kind==='rate';
@@ -275,9 +271,9 @@ function genLevel6(forcedKind=''){
     label:question,
     context:t.situation,
     display:`\\( ${t.equation} \\)`,
-    extra:'<p class="context-note">※答えには単位を付けず、数で入力しよう。</p>',
-    ansValue:answer,
+    extra:'<p class="context-note">※答えは数だけで入力しよう（単位は付けなくてもよい）。</p>',
     ansLatex:String(answer),
+    units:UNITS[t.id]||[],
     hints:isRate?[
       `この問題で ${t.variables} を表しているよ。`,
       '\\(x\\) が1増えるときの \\(y\\) の増加量は、式の \\(x\\) の係数を見ると分かるよ。',

@@ -1,5 +1,96 @@
 // main.js ── 変化の割合マスター
 'use strict';
+
+/* ===== 採点（DOM に触らない。回帰テストからも呼ぶ） =====
+   採点は GRADER-CORE（grader-core.js）に任せる。正解は文字列（q.ansLatex）で持ち、小数の誤差で比べない。
+   戻り値は GraderCore の結果 {status, reason, …} に、画面に出すアプリ側の一言 note を足したもの。 */
+// Lv.6：その問題の単位（q.units）を付けた答えは○。別の単位を付けたら×＋一言。
+// 長い単位を先に並べる（km より先に m を試すと「5k」が残って読めなくなる）。
+var HENKA_UNIT_VARIANTS = {
+  'L': ['L'],
+  'cm': ['cm'],
+  'km': ['km'],
+  '%': ['\\%', '%'],
+  // MathLive で「°」を打つと {}^{\degree} や ^{\degree} になる。{}^ の形を先に試す（後ろだけ外すと「{}」が残って読めない）
+  '℃': ['{}^{\\degree}\\mathrm{C}', '{}^{\\degree}C', '{}^{\\circ}\\mathrm{C}', '{}^{\\circ}C', '{}^{\\degree}', '{}^{\\circ}',
+    '^{\\degree}\\mathrm{C}', '^{\\degree}C', '^\\degree C', '^{\\degree}', '^\\degree', '度',
+    '℃', '^{\\circ}\\mathrm{C}', '^{\\circ}\\text{C}', '^{\\circ}C', '^\\circ C', '^\\circ{C}', '^\\circ', '^{\\circ}', '\\degree\\mathrm{C}', '\\degree C', '\\degree{C}', '\\degree', '°C', '°']
+};
+var HENKA_OTHER_UNITS = ['km', 'cm', 'mm', 'mL', 'dL', 'kg', 'm', 'L', 'g', '\\%', '%', '℃', '°C', '°', '分', '時間', '秒', '円', '個', '度'];
+// （「度」は水温の問題では q.units の側で先に○になる。ここに残すのは、ほかの問題で「単位がちがう」と言うため）
+// 小文字のエル（3l・3ℓ）。○にはせず、L で書くよう一言を出す
+var HENKA_LOWER_L = ['\\ell', 'ℓ', 'l'];
+function henkaUnits(units){
+  var out = [];
+  (units || []).forEach(function(u){ (HENKA_UNIT_VARIANTS[u] || [u]).forEach(function(v){ out.push(v); }); });
+  return out;
+}
+// 入力に小数点があるか（全角の「．」も小数点として数える）
+function henkaHasDecimal(raw){
+  var n = GraderCore.normalize(raw);
+  return !!(n && n.s && n.s.indexOf('.') >= 0);
+}
+// 正解が有限小数で書けるか（分母が 2 と 5 だけ）
+function henkaTerminates(ans){
+  var s = String(ans), m = s.match(/\\d?frac\{(\d+)\}\{(\d+)\}/) || s.match(/(\d+)\/(\d+)/);
+  var d = m ? parseInt(m[2], 10) : 1;
+  while (d % 2 === 0) d /= 2;
+  while (d % 5 === 0) d /= 5;
+  return d === 1;
+}
+function gradeAnswer(q, raws){
+  var raw = raws && raws.length ? raws[0] : '';
+  var r;
+  if (q.units && q.units.length){
+    r = GraderCore.gradeNumber(raw, q.ansLatex, { units: henkaUnits(q.units) });
+    if (r.status !== 'correct' && r.status !== 'empty'){
+      var other = GraderCore.gradeNumber(raw, q.ansLatex, { units: HENKA_OTHER_UNITS });
+      var plain = GraderCore.gradeNumber(raw, q.ansLatex);
+      if (other.status === 'correct' && plain.status !== 'correct') r = { status: 'wrong', reason: 'wrongUnit' };
+      if (q.units.indexOf('L') >= 0 && plain.status !== 'correct'
+          && GraderCore.gradeNumber(raw, q.ansLatex, { units: HENKA_LOWER_L }).status === 'correct') r = { status: 'wrong', reason: 'lowerL' };
+    }
+  } else {
+    r = GraderCore.gradeNumber(raw, q.ansLatex);
+  }
+  r.note = henkaNote(r, raw, q.ansLatex);
+  return r;
+}
+// GraderCore の一言が無いときに足す、アプリ側の一言（未約分・符号2つは決定どおり何も出さない）
+function henkaNote(r, raw, ans){
+  if (r.reason === 'expression') return '計算を最後までして、1つの数で答えよう';
+  if (r.reason === 'wrongUnit') return '単位がちがいます。単位は付けなくてよいよ';
+  if (r.reason === 'lowerL') return '単位はL（大文字）で書こう。単位は付けなくてもよいよ';
+  if (r.reason === 'unknownLetter' || r.reason === 'hasLetter') return '文字を使わずに、数だけで答えよう';
+  if (r.status === 'wrong' && r.reason === 'value' && henkaHasDecimal(raw) && !henkaTerminates(ans)) return '割り切れない数は分数で答えよう';
+  return '';
+}
+// 採点せずに書き直してもらう入力（空欄・空の枠）
+function henkaNeedsRewrite(r){ return r.reason === 'empty' || r.reason === 'emptySlot'; }
+
+/* ===== 仮想キーボード（タッチ端末） =====
+   仮想キーボードの ⏎ は keydown を出さず、欄に beforeinput（inputType 'insertLineBreak'）を出す（MathLive 0.98.4 で確認）。
+   キーボードの Enter は keydown で受けて既定の動作を止めるので beforeinput は出ないが、念のため直前に Enter の keydown が
+   あったときは何もしない（二重に採点しない）。 */
+function onVirtualEnter(field, fn){
+  if(!field) return;
+  var lastKeyEnter = 0;
+  field.addEventListener('keydown', function(e){ if(e.key === 'Enter') lastKeyEnter = Date.now(); }, { capture: true });
+  field.addEventListener('beforeinput', function(e){
+    if(e.inputType !== 'insertLineBreak') return;
+    e.preventDefault();
+    if(Date.now() - lastKeyEnter < 500) return;
+    fn(e);
+  });
+}
+// 締め切ったら仮想キーボードを閉じる（「次へ」を隠さないように）。
+// 出ていたときだけ欄からフォーカスを外す（キーボード付きの端末では、そのまま Enter で次へ進めるように）
+function closeVirtualKeyboard(fields){
+  var vk = window.mathVirtualKeyboard, wasVisible = false;
+  try{ wasVisible = !!(vk && vk.visible); if(vk && vk.hide) vk.hide(); }catch(e){ /* 何もしない */ }
+  if(wasVisible) (fields || []).forEach(function(f){ try{ if(f && f.blur) f.blur(); }catch(e){ /* 何もしない */ } });
+}
+
 (function(){
 
 /* ===== localStorage（フォールバック付き） ===== */
@@ -14,7 +105,10 @@ function loadData(){ try{ return JSON.parse(store.get(STORE_KEY))||{high:0,histo
 function saveData(d){ store.set(STORE_KEY, JSON.stringify(d)); }
 
 /* ===== 状態 ===== */
-let level=1, session=[], idx=0, score=0, hintStep=0, locked=false, results=[];
+let level=1, session=[], idx=0, score=0, hintStep=0, locked=false, busy=false, results=[];
+// 「決定」の連打で、同じ位置に出る「次へ」まで押してしまわないよう、採点直後は少しだけ押せなくする
+const NEXT_GUARD_MS=400;
+let nextGuardUntil=0;
 const QN = 5;
 
 /* ===== DOM ===== */
@@ -22,32 +116,6 @@ const $ = id=>document.getElementById(id);
 const screens = { start:$('screen-start'), quiz:$('screen-quiz'), result:$('screen-result') };
 function show(name){ Object.values(screens).forEach(s=>s.classList.remove('active')); screens[name].classList.add('active'); }
 function typeset(el){ if(window.MathJax&&MathJax.typesetPromise) MathJax.typesetPromise(el?[el]:undefined).catch(()=>{}); }
-
-/* ===== LaTeX → 数値（採点用） ===== */
-function latexToNumber(latex){
-  if(latex==null) return NaN;
-  let s = String(latex).replace(/\s+/g,'');
-  s = s.replace(/\\left|\\right|\\,|\\!|\\;|\\cdot|\\mleft|\\mright/g,'');
-  s = s.replace(/[−ー–—]/g,'-');               // 各種マイナス
-  s = s.replace(/[＋]/g,'+');
-  // \dfrac / \frac{a}{b}
-  let m = s.match(/^(-?)\\d?frac\{(-?\d+)\}\{(-?\d+)\}$/);
-  if(m){ const sign=m[1]==='-'?-1:1; return sign*(parseFloat(m[2])/parseFloat(m[3])); }
-  m = s.match(/^(-?)\\d?frac\{(-?\d+)\}\{(-?\d+)\}$/);
-  // a/b スラッシュ
-  m = s.match(/^(-?\d+)\/(-?\d+)$/);
-  if(m){ return parseFloat(m[1])/parseFloat(m[2]); }
-  // 整数・小数
-  if(/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);
-  return NaN;
-}
-function isCorrect(userLatex, q){
-  const v = latexToNumber(userLatex);
-  if(!isNaN(v)) return Math.abs(v - q.ansValue) < 1e-9;
-  // フォールバック：文字列正規化
-  const norm = x=>String(x).replace(/\s+|\\left|\\right|\\,|d(?=frac)/g,'').replace(/[−ー]/g,'-');
-  return norm(userLatex)===norm(q.ansLatex);
-}
 
 /* ===== レベル選択 ===== */
 document.querySelectorAll('.level-btn').forEach(btn=>{
@@ -73,30 +141,31 @@ function renderHome(){
 /* ===== ヘルパーキー（MathLive） ===== */
 const mf = ()=>$('answer-field');
 document.querySelector('.helper-keys').addEventListener('click',e=>{
-  const b=e.target.closest('.hkey'); if(!b||locked) return;
+  const b=e.target.closest('.hkey'); if(!b||locked||busy) return;
   const f=mf();
   if(b.dataset.cmd==='frac'){ try{ f.executeCommand(['insert','\\frac{#0}{#?}']); }catch(_){ try{ f.insert('\\frac{#0}{#?}'); }catch(__){} } }
   else if(b.dataset.cmd==='minus'){ try{ f.insert('-'); }catch(_){} }
   else if(b.dataset.cmd==='clear'){ f.value=''; }
   f.focus();
 });
-function forceHalfWidth(f){
-  if(!f) return;
-  f.setAttribute('inputmode','latin');
-  f.addEventListener('compositionend',ev=>{
-    const data=ev.data;
-    if(data){
-      const c=data.replace(/[０-９]/g,s=>String.fromCharCode(s.charCodeAt(0)-0xFEE0))
-        .replace(/[ａ-ｚ]/g,s=>String.fromCharCode(s.charCodeAt(0)-0xFEE0))
-        .replace(/[Ａ-Ｚ]/g,s=>String.fromCharCode(s.charCodeAt(0)-0xFEE0))
-        .replace(/[＋]/g,'+').replace(/[－ー−]/g,'-').replace(/[／]/g,'/').replace(/[＝]/g,'=');
-      f.value=''; f.insert(c);
-    }
-  });
-  f.addEventListener('focus',()=>{
-    f.setAttribute('inputmode','latin');
-    const sh=f.shadowRoot; if(sh){ const ta=sh.querySelector('textarea'); if(ta){ ta.setAttribute('inputmode','latin'); ta.setAttribute('autocorrect','off'); ta.setAttribute('lang','en'); } }
-  });
+// 入力欄の設定は欄ごとに1回だけ（問題ごとに呼ぶと Enter の処理が重なり、二重採点になる）。
+// 値の書き換え（全角→半角など）はしない。全角は採点のときに GraderCore がそろえる。
+let fieldReady=false;
+function setupField(){
+  if(fieldReady||!mf()||!window.GraderCore) return;
+  fieldReady=true;
+  const onEnter=e=>{
+    if(e&&e.repeat) return;               // 押しっぱなしで次々に進まない
+    if(busy) return;                      // 確認の画面が出ている間は何もしない
+    if(locked){ if(!$('next-btn').classList.contains('hidden')) $('next-btn').click(); }
+    else submit();
+  };
+  GraderCore.setupMathField(mf(),{ onEnter });
+  onVirtualEnter(mf(), onEnter);          // 仮想キーボードの ⏎
+  // タッチ端末で入力できるよう、仮想キーボードは auto にしておく（MathLive 0.98 の欄は OS のキーボードが出ない）。
+  // 部品の版が古くても auto になるよう、ここでも指定する（キーボード付きの端末では出ない）
+  mf().setAttribute('math-virtual-keyboard-policy','auto');
+  try{ mf().mathVirtualKeyboardPolicy='auto'; }catch(e){}
 }
 
 /* ===== ゲーム進行 ===== */
@@ -107,7 +176,7 @@ function startGame(reuse){
   show('quiz'); loadQuestion();
 }
 function loadQuestion(){
-  locked=false; hintStep=0;
+  locked=false; hintStep=0; clearFlash();
   const q=session[idx];
   $('q-counter').textContent=`Q ${idx+1} / ${session.length}`;
   $('progress-fill').style.width = (idx/session.length*100)+'%';
@@ -136,38 +205,58 @@ function loadQuestion(){
   typeset(screens.quiz);
 }
 
+function getLatex(){ const f=mf(); return f.getValue ? f.getValue('latex') : f.value; }
 function submit(){
-  if(locked) return;
+  if(locked||busy) return;
   const q=session[idx];
-  const userLatex = mf().getValue ? mf().getValue('latex') : mf().value;
-  if(!userLatex || !userLatex.trim()){ flashNote('答えを入力してね！'); return; }
-  const ok = isCorrect(userLatex, q);
-  finishQuestion(ok, userLatex);
+  const userLatex = getLatex();
+  const r = gradeAnswer(q, [userLatex]);
+  // 空欄・空の枠は採点せず、書き直してもらう（この問題は締め切らない）
+  if(henkaNeedsRewrite(r)){ flashNote(r.reason==='emptySlot'||GraderCore.hasEmptySlot(userLatex)?'空いている枠（□）があるよ。うめてから決定してね':'答えを入力してね！'); return; }
+  finishQuestion(r, userLatex);
 }
 let noteTimer;
 function flashNote(msg){
   const note=document.querySelector('.input-note');
-  note.dataset.orig = note.dataset.orig||note.textContent;
+  // 元の案内は innerHTML ごと戻す（数式の表示が文字に化けないように）
+  if(note.dataset.orig===undefined) note.dataset.orig=note.innerHTML;
   note.textContent=msg; note.style.color='var(--ng)';
   clearTimeout(noteTimer);
-  noteTimer=setTimeout(()=>{ note.textContent=note.dataset.orig; note.style.color=''; },1600);
+  noteTimer=setTimeout(clearFlash,2200);
+}
+// 一時的な注意を消して、元の案内に戻す（採点したとき・次の問題へ進んだときも）
+function clearFlash(){
+  clearTimeout(noteTimer);
+  const note=document.querySelector('.input-note');
+  if(note&&note.dataset.orig!==undefined){ note.innerHTML=note.dataset.orig; note.style.color=''; delete note.dataset.orig; }
 }
 
-function finishQuestion(ok, userLatex, gaveUp){
+// r: gradeAnswer の結果（ギブアップは {status:'wrong', reason:'giveUp'}）
+function finishQuestion(r, userLatex, gaveUp){
   locked=true;
+  closeVirtualKeyboard([mf()]);
+  nextGuardUntil=Date.now()+NEXT_GUARD_MS;
+  clearFlash();
   const q=session[idx];
+  const ok = r.status==='correct';
+  const tri = r.status==='negDenominator';   // △（0点）。×と同じ流れで締め切り、復習リストへ
   if(ok) score+=20;
   $('score-display').textContent=score+'点';
-  results.push({ q, userLatex: gaveUp?null:userLatex, ok });
+  const shown = hasInput(userLatex) ? userLatex : null;   // ギブアップでも、書いていた答えは見せる
+  results.push({ q, userLatex: shown, ok, mark: GraderCore.mark(r) });
   const fb=$('feedback-box');
-  fb.className='feedback-box '+(ok?'ok':'ng');
+  fb.className='feedback-box '+(ok?'ok':tri?'tri':'ng');
+  const msg = gaveUp ? '' : (r.note || GraderCore.message(r));
   if(ok){
     fb.innerHTML=`<div class="fb-row" style="font-weight:700;font-size:2.2vh">⭕ 正解！</div>`;
   }else{
-    fb.innerHTML=`<div class="fb-row" style="font-weight:700;font-size:2.2vh">${gaveUp?'🏳️ ギブアップ':'❌ ざんねん…'}</div>
-      <div class="fb-row"><span class="fb-label">あなたの解答：</span> \\(${userLatex?cleanLatex(userLatex):'（なし）'}\\)</div>
+    const head = gaveUp ? '🏳️ ギブアップ' : tri ? '△ おしい！（0点）' : '❌ 不正解';
+    const rule = ruleNote(q);
+    fb.innerHTML=`<div class="fb-row" style="font-weight:700;font-size:2.2vh">${head}</div>
+      ${msg?`<div class="fb-row fb-msg">${escapeHtml(msg)}</div>`:''}
+      <div class="fb-row"><span class="fb-label">あなたの解答：</span> ${shown?`\\(${texOf(shown)}\\)`:'（なし）'}</div>
       <div class="fb-row"><span class="fb-label">正しい答え：</span> \\(${q.ansLatex}\\)</div>
-      <div class="fb-row"><span class="fb-label">解き方：</span> ${q.solution}</div>`;
+      <div class="fb-row"><span class="fb-label">解き方：</span> ${q.solution}${rule?`<br><small>${rule}</small>`:''}</div>`;
   }
   fb.classList.remove('hidden');
   $('submit-btn').classList.add('hidden');
@@ -176,7 +265,31 @@ function finishQuestion(ok, userLatex, gaveUp){
   typeset(fb);
   if(ok) try{ confetti({particleCount:60,spread:55,origin:{y:.7}}); }catch(_){}
 }
-function cleanLatex(s){ return String(s).replace(/\\dfrac/g,'\\frac'); }
+function hasInput(s){ return !!s && !GraderCore.isBlank(s); }
+// 生徒の入力（MathLive の LaTeX）を MathJax で表示できる形にする。生の LaTeX を文字のまま見せない
+function texOf(s){
+  return escapeHtml(String(s)
+    // 全角の数字・記号は半角にそろえて見せる（「１．５」が「1、5」のように崩れないように）
+    .replace(/[！-～]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/　/g,' ')
+    .replace(/[−ーｰ]/g,'-')
+    .replace(/\\dfrac/g,'\\frac').replace(/\\mleft/g,'\\left').replace(/\\mright/g,'\\right')
+    .replace(/\\placeholder(?![A-Za-z])\s*(?:\[[^\]]*\])?\s*(?:\{[^{}]*\})?/g,'\\square')
+    // キーボードで打った <= >= や \le \ge・≤ ≥ は、正しい答えと同じ ≦ ≧ で見せる
+    .replace(/<=|=</g,'\\leqq ').replace(/>=|=>/g,'\\geqq ')
+    .replace(/\\leq?(?![A-Za-z])/g,'\\leqq').replace(/\\geq?(?![A-Za-z])/g,'\\geqq')
+    .replace(/\u2264/g,'\\leqq ').replace(/\u2265/g,'\\geqq ')
+    // % は MathJax ではコメントの記号なので、\% にして消えないようにする
+    .replace(/(^|[^\\])%/g,'$1\\%')
+    // スラッシュの分数（MathLive で「-4/2」と打ったまま）も縦の分数で見せる
+    .replace(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/g,'\\frac{$1}{$2}')
+    // MathJax が知らない \degree は ^{\circ} にする
+    .replace(/\{\}\^\{?\\degree\}?/g,'^{\\circ}').replace(/\^\{?\\degree\}?/g,'^{\\circ}').replace(/\\degree(?![A-Za-z])/g,'^{\\circ}'));
+}
+function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// 答えが分数の問題では、約束ごとをヒント・解説に出しておく（×の画面では未約分の理由を言わない決定のため）
+function ruleNote(q){
+  return /frac|\//.test(String(q.ansLatex)) ? '※分数は約分して書こう。割り切れない数は分数で答えよう。' : '';
+}
 
 /* ヒント（積み重ね式・最後＝答え→ギブアップ確定・右カラム固定） */
 const HINT_PLACEHOLDER='<div class="hint-placeholder">💡 ヒントを押すと、ここに順番に出るよ</div>';
@@ -202,14 +315,18 @@ function appendHint(html,stepNo,isAnswer){
   box.scrollTop=box.scrollHeight;
 }
 $('hint-btn').onclick=async()=>{
-  if(locked) return;
+  if(locked||busy) return;
   const q=session[idx];
   const last = hintStep>=q.hints.length-1;
   if(last){
-    if(!(await showConfirm({title:'答えを見る？',message:'次のヒントは答えだよ！見ると不正解（ギブアップ）になります。',okText:'見る',danger:true}))) return;
-    if(locked) return;
-    appendHint(q.hints[q.hints.length-1], hintStep+1, true);
-    finishQuestion(false, mf().getValue?mf().getValue('latex'):mf().value, true);
+    busy=true;
+    let yes=false;
+    try{ yes=await showConfirm({title:'答えを見る？',message:'次のヒントは答えだよ！見ると不正解（ギブアップ）になります。',okText:'見る',danger:true}); }
+    finally{ busy=false; }
+    if(!yes||locked) return;
+    const rule=ruleNote(q);
+    appendHint(q.hints[q.hints.length-1]+(rule?`<br><small>${rule}</small>`:''), hintStep+1, true);
+    finishQuestion({status:'wrong',reason:'giveUp'}, getLatex(), true);
     return;
   }
   appendHint(q.hints[hintStep], hintStep+1, false);
@@ -217,7 +334,9 @@ $('hint-btn').onclick=async()=>{
   if(hintStep>=q.hints.length-1) $('hint-btn').textContent='⚠️ 答えを見る';
 };
 
-$('next-btn').onclick=()=>{
+$('next-btn').onclick=e=>{
+  // 指・マウスで押したときだけ止める（Enter から呼ぶ click() は止めない）
+  if(e&&e.isTrusted&&Date.now()<nextGuardUntil) return;
   idx++;
   if(idx>=session.length) showResult();
   else loadQuestion();
@@ -246,10 +365,11 @@ function showResult(){
   const wrong = results.filter(r=>!r.ok);
   $('review-wrong-btn').classList.toggle('hidden', wrong.length===0);
   $('review-list').innerHTML = results.map((r,i)=>{
-    return `<div class="review-item ${r.ok?'ok':'ng'}">
-      <div class="ri-q">${r.ok?'⭕':'❌'} 第${i+1}問　${r.q.label} ${r.q.display?('　\\('+stripWrap(r.q.display)+'\\)'):''}</div>
+    const icon = r.ok?'⭕':r.mark==='△'?'△':'❌';
+    return `<div class="review-item ${r.ok?'ok':r.mark==='△'?'tri':'ng'}">
+      <div class="ri-q">${icon} 第${i+1}問　${r.q.label} ${r.q.display?('　\\('+stripWrap(r.q.display)+'\\)'):''}</div>
       ${r.q.extra||''}
-      <div class="ri-ans">あなた: \\(${r.userLatex?cleanLatex(r.userLatex):'なし'}\\) ／ 正解: \\(${r.q.ansLatex}\\)</div></div>`;
+      <div class="ri-ans">あなた: ${r.userLatex?`\\(${texOf(r.userLatex)}\\)`:'なし'} ／ 正解: \\(${r.q.ansLatex}\\)</div></div>`;
   }).join('');
   typeset($('review-list'));
 }
@@ -265,9 +385,8 @@ function burst(){
 }
 
 /* ===== ボタン ===== */
-$('quit-btn').onclick=()=>{ showConfirm({title:'ホームに戻る？',message:'いまのチャレンジは記録されません。',okText:'戻る'}).then(ok=>{ if(ok){ renderHome(); show('start'); } }); };
+$('quit-btn').onclick=()=>{ if(busy) return; busy=true; showConfirm({title:'ホームに戻る？',message:'いまのチャレンジは記録されません。',okText:'戻る'}).then(ok=>{ busy=false; if(ok){ renderHome(); show('start'); } }); };
 $('submit-btn').onclick=submit;
-mf().addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); if(!locked) submit(); } });
 $('start-btn').onclick=()=>startGame(false);
 $('retry-btn').onclick=()=>startGame(false);
 $('home-btn').onclick=()=>{ renderHome(); show('start'); };
@@ -324,10 +443,10 @@ function boot(){
   renderHome();
   initMemo();
   window.addEventListener('load',()=>typeset());
-  if(window.customElements&&customElements.whenDefined){
-    customElements.whenDefined('math-field').then(()=>forceHalfWidth(mf())).catch(()=>{});
-  }
-  setTimeout(()=>forceHalfWidth(mf()),500);
+  // MathLive の定義を待ってから1回だけ設定する（定義前に設定すると要素の自前の値として残るため）
+  const defined = window.customElements&&customElements.whenDefined ? customElements.whenDefined('math-field') : null;
+  if(defined&&typeof defined.then==='function') defined.then(setupField,setupField);
+  else setupField();
 }
 if(document.readyState==='loading') window.addEventListener('DOMContentLoaded',boot);
 else boot();

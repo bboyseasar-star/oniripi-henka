@@ -14,7 +14,7 @@
     };
   </script>
   <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-  <link rel="stylesheet" href="style.css?v=20260729c">
+  <link rel="stylesheet" href="style.css?v=20261018c">
 </head>
 <body>
 
@@ -74,9 +74,9 @@
 
           <div class="answer-zone">
             <div class="mf-container" id="mf-container">
-              <math-field id="answer-field" virtual-keyboard-mode="off"></math-field>
+              <math-field id="answer-field"></math-field>
             </div>
-            <p class="input-note">※半角で入力してね（分数は <span class="kbd">\(\frac{a}{b}\)</span> ボタンが便利）</p>
+            <p class="input-note">※分数は約分して書こう。割り切れない数は分数で（<span class="kbd">\(\frac{a}{b}\)</span> ボタンが便利）</p>
             <div class="helper-keys">
               <button class="hkey" data-cmd="frac">\(\frac{a}{b}\) 分数</button>
               <button class="hkey" data-cmd="minus">−</button>
@@ -89,10 +89,11 @@
             <canvas id="memo-canvas" class="memo-canvas"></canvas>
           </div>
 
-          <div id="feedback-box" class="feedback-box hidden"></div>
         </div>
 
         <div class="hint-area">
+          <!-- 結果は右の列に出す（左の計算メモをつぶさないため） -->
+          <div id="feedback-box" class="feedback-box hidden"></div>
           <button id="hint-btn" class="btn-hint">💡 ヒント</button>
           <div id="hint-text" class="hint-text hidden"></div>
         </div>
@@ -140,7 +141,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
   <script src="https://unpkg.com/mathlive@0.98.4/dist/mathlive.min.js"></script>
-  <script src="questions.js?v=20260729c"></script>
-  <script src="main.js?v=20260729c"></script>
+  <script src="grader-core.js?v=20261018c"></script>
+  <script src="questions.js?v=20261018c"></script>
+  <script src="main.js?v=20261018c"></script>
 </body>
 </html>
